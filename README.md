@@ -1,13 +1,13 @@
 # android-ble-gps-bridge
 
-Lightweight Android companion app (*M5 Speedo Bridge*) for **Google Pixel 9** (Android 14 / 15 / 16+) that streams 1 Hz GPS `$GNRMC` sentences over **BLE Nordic UART Service (NUS)** to any compatible BLE UART peripheral (defaulting to the M5StickC Plus `M5-Speedo` speedmeter)—**even with the phone screen turned off and Wireless Android Auto active**.
+Lightweight Android app (**BLE GPS Bridge**) for Android 8–16+ that streams 1 Hz GPS `$GNRMC` sentences over **BLE Nordic UART Service (NUS)** to any compatible BLE UART device—**even with the phone screen turned off and Wireless Android Auto active**.
 
 ## Key Features
 
-- **Explicit ON / OFF control:** Tap **START STREAMING** when you want to use the speedometer and **STOP STREAMING** (inside the app **or** directly from the persistent notification) when you finish—0% background battery drain when stopped.
+- **Explicit ON / OFF control:** Tap **START STREAMING** when needed and **STOP STREAMING** (inside the app **or** directly from the persistent notification) when finished—0% background battery drain when stopped.
+- **Live BLE Connection Status:** Displays real-time color-coded BLE device status (`Disconnected`, `Scanning`, `Connected (name · MAC)`, or Bluetooth errors).
 - **Screen-off background operation:** Runs a compliant Android Foreground Service (`foregroundServiceType="location|connectedDevice"`) with a partial WakeLock while active.
-- **Auto-reconnect:** Automatically scans and reconnects to `M5-Speedo` over BLE if the M5StickC Plus restarts or goes out of range.
-- **Remote Trip Reset:** One-tap **Reset Trip** button sends `RESET\n` over BLE NUS.
+- **Auto-reconnect:** Automatically scans and reconnects to your configured BLE device name if it restarts or goes out of range.
 - **Zero external cloud / Google Play Services dependency:** Uses native Android `LocationManager.GPS_PROVIDER` and standard `android.bluetooth.le`.
 
 ## Building the APK Locally (No Android Studio Needed)

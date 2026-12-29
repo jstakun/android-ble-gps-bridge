@@ -1,14 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipToPadding="false"
     android:fillViewport="true">
 
     <LinearLayout
+        android:id="@+id/contentContainer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="20dp">
+        android:paddingStart="20dp"
+        android:paddingTop="28dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="24dp">
 
         <TextView
             android:layout_width="match_parent"
@@ -21,14 +27,14 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Background BLE GPS bridge for M5StickC Plus"
+            android:text="@string/app_subtitle"
             android:textSize="14sp" />
 
-        <!-- Status Card -->
+        <!-- Live Connection & Telemetry Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp">
+            android:layout_marginTop="24dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -40,25 +46,26 @@
                     android:id="@+id/tvServiceState"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Status: Stopped"
-                    android:textSize="20sp"
+                    android:text="Service: Stopped"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tvBleState"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="BLE: Disconnected"
-                    android:textSize="16sp" />
+                    android:layout_marginTop="10dp"
+                    android:text="BLE Device: Disconnected"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tvGpsState"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:text="GPS: Idle"
-                    android:textSize="16sp" />
+                    android:textSize="15sp" />
 
                 <TextView
                     android:id="@+id/tvPackets"
@@ -75,26 +82,16 @@
             android:id="@+id/btnToggleService"
             android:layout_width="match_parent"
             android:layout_height="64dp"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="24dp"
             android:text="@string/action_start"
             android:textSize="18sp"
             android:textStyle="bold" />
 
-        <!-- Remote Trip Reset Button -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnResetTrip"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginTop="12dp"
-            android:enabled="false"
-            android:text="@string/action_reset_trip" />
-
-        <!-- BLE Device Name Setting -->
+        <!-- Target BLE Device Name -->
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="24dp"
             android:hint="@string/label_device_name">
 
             <com.google.android.material.textfield.TextInputEditText
@@ -120,7 +117,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Tip: Tap STOP here or in the notification bar whenever you finish driving so zero battery is used in the background."
+            android:text="Tip: Tap STOP here or in the notification bar when finished so zero battery is used in the background."
             android:textSize="13sp" />
     </LinearLayout>
 </ScrollView>

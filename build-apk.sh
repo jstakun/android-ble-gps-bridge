@@ -27,6 +27,7 @@ echo "Building android-ble-gps-bridge APK using ${IMAGE} (Gradle ${GRADLE_VERSIO
 podman run --rm \
   -v "${SCRIPT_DIR}:/project:Z" \
   -v "${CACHE_VOLUME}:/root/.gradle" \
+  -v "${CACHE_VOLUME}-android:/root/.android" \
   -w /project \
   "${IMAGE}" \
   bash -ec "

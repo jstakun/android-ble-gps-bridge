@@ -30,10 +30,9 @@ class SpeedoBleService : Service(), LocationListener {
     companion object {
         const val ACTION_START = "net.gmsworld.m5speedo.ACTION_START"
         const val ACTION_STOP = "net.gmsworld.m5speedo.ACTION_STOP"
-        const val ACTION_RESET_TRIP = "net.gmsworld.m5speedo.ACTION_RESET_TRIP"
         const val EXTRA_DEVICE_NAME = "device_name"
 
-        private const val CHANNEL_ID = "m5_speedo_bridge_channel"
+        private const val CHANNEL_ID = "ble_gps_bridge_channel"
         private const val NOTIFICATION_ID = 1001
         private const val GPS_INTERVAL_MS = 1000L
         private const val MAX_ACCURACY_METERS = 50f
@@ -61,10 +60,6 @@ class SpeedoBleService : Service(), LocationListener {
             ACTION_STOP -> {
                 stopStreaming()
                 return START_NOT_STICKY
-            }
-            ACTION_RESET_TRIP -> {
-                bleClient?.sendLine("RESET\n")
-                return START_STICKY
             }
             ACTION_START, null -> {
                 val deviceName = intent?.getStringExtra(EXTRA_DEVICE_NAME)

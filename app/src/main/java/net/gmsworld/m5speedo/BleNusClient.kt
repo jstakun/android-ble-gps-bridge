@@ -255,7 +255,9 @@ class BleNusClient(
                     return@post
                 }
                 rxCharacteristic = rxChar
-                onStatusChanged(true, "Connected to $targetName")
+                val addr = gatt.device?.address
+                val label = if (addr != null) "Connected ($targetName · $addr)" else "Connected ($targetName)"
+                onStatusChanged(true, label)
             }
         }
     }

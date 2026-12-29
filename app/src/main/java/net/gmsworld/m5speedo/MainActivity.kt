@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -24,8 +27,9 @@ import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.launch
 
 /**
- * Minimal single-screen controller to turn the [SpeedoBleService] ON and OFF,
- * grant required Android 12–15 permissions, and trigger remote trip resets.
+ * Minimal single-screen controller to turn [SpeedoBleService] ON and OFF,
+ * show live BLE device connection status, and grant required Android 12–15
+ * background location and Bluetooth permissions.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -34,7 +38,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvGpsState: TextView
     private lateinit var tvPackets: TextView
     private lateinit var btnToggleService: MaterialButton
-    private lateinit var btnResetTrip: MaterialButton
     private lateinit var btnBatteryOpt: MaterialButton
     private lateinit var etDeviceName: TextInputEditText
 
@@ -62,19 +65,19 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        applySystemBarInsets()
+
         tvServiceState = findViewById(R.id.tvServiceState)
         tvBleState = findViewById(R.id.tvBleState)
         tvGpsState = findViewById(R.id.tvGpsState)
         tvPackets = findViewById(R.id.tvPackets)
         btnToggleService = findViewById(R.id.btnToggleService)
-        btnResetTrip = findViewById(R.id.btnResetTrip)
         btnBatteryOpt = findViewById(R.id.btnBatteryOpt)
         etDeviceName = findViewById(R.id.etDeviceName)
 
         etDeviceName.setText(DevicePrefs.loadDeviceName(this))
 
         btnToggleService.setOnClickListener { onToggleClicked() }
-        btnResetTrip.setOnClickListener { sendResetTripCommand() }
         btnBatteryOpt.setOnClickListener { openBatteryOptimizationPrompt() }
 
         observeServiceState()
@@ -83,6 +86,16 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateBatteryOptButtonVisibility()
+    }
+
+    private fun applySystemBarInsets() {
+        val root = findViewById<View>(R.id.rootScroll)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
+            val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            windowInsets
+        }
+        ViewCompat.requestApplyInsets(root)
     }
 
     private fun observeServiceState() {
@@ -96,16 +109,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderState(snap: BridgeSnapshot) {
-        tvServiceState.text = if (snap.running) "Status: Running (Background OK)" else "Status: Stopped"
-        tvBleState.text = "BLE: ${snap.bleStatus}"
+        tvServiceState.text = if (snap.running) "Service: Running (Background OK)" else "Service: Stopped"
+        tvBleState.text = "BLE Device: ${snap.bleStatus}"
+        tvBleState.setTextColor(resolveBleStatusColor(snap))
         tvGpsState.text = "GPS: ${snap.gpsStatus}"
         tvPackets.text = "Sent: ${snap.packetsSent} fixes"
 
         btnToggleService.text = getString(
             if (snap.running) R.string.action_stop else R.string.action_start,
         )
-        btnResetTrip.isEnabled = snap.running && snap.bleConnected
         etDeviceName.isEnabled = !snap.running
+    }
+
+    private fun resolveBleStatusColor(snap: BridgeSnapshot): Int {
+        if (snap.bleConnected) return Color.parseColor("#1B8A3D")
+        if (!snap.running) return Color.parseColor("#757575")
+        val lower = snap.bleStatus.lowercase()
+        if ("off" in lower || "error" in lower || "failed" in lower || "missing" in lower) {
+            return Color.parseColor("#C62828")
+        }
+        return Color.parseColor("#D47A00")
     }
 
     private fun onToggleClicked() {
@@ -139,13 +162,6 @@ class MainActivity : AppCompatActivity() {
         startService(intent)
     }
 
-    private fun sendResetTripCommand() {
-        val intent = Intent(this, SpeedoBleService::class.java).apply {
-            action = SpeedoBleService.ACTION_RESET_TRIP
-        }
-        startService(intent)
-    }
-
     private fun missingCorePermissions(): List<String> {
         val required = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -171,7 +187,7 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Allow GPS with Screen Off")
             .setMessage(
-                "To keep sending GPS to M5-Speedo while your Pixel screen is locked, " +
+                "To keep sending GPS over BLE while your phone screen is locked, " +
                     "choose 'Allow all the time' on the next Location permission screen.",
             )
             .setPositiveButton("Allow") { _, _ ->
