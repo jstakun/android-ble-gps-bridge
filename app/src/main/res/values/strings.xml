@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">M5 Speedo Bridge</string>
+    <string name="action_start">START STREAMING</string>
+    <string name="action_stop">STOP STREAMING</string>
+    <string name="action_reset_trip">Reset Trip</string>
+    <string name="action_battery_opt">Allow Unrestricted Battery</string>
+    <string name="label_device_name">M5 BLE Device Name</string>
+    <string name="notif_channel_name">GPS BLE Bridge</string>
+    <string name="notif_stop">Stop</string>
+</resources>
