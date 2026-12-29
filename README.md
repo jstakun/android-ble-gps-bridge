@@ -24,11 +24,11 @@ The installable APK is written to:
 dist/android-ble-gps-bridge.apk
 ```
 
-Transfer `dist/android-ble-gps-bridge.apk` to your Pixel 9 and tap it to install (allow "Install unknown apps" once if prompted).
+Transfer `dist/android-ble-gps-bridge.apk` to your Android phone and tap it to install (allow "Install unknown apps" once if prompted).
 
-## First-Time Setup on Pixel 9
+## First-Time Setup on Android
 
-1. Open **M5 Speedo Bridge** and tap **START STREAMING**.
+1. Open **BLE GPS Bridge** and tap **START STREAMING**.
 2. Grant **Location**, **Nearby devices**, and **Notifications** when prompted.
 3. When prompted to **Allow GPS with Screen Off**, choose **Allow all the time** so Android keeps sending GPS fixes while the display is locked.
 4. Tap **Allow Unrestricted Battery** once so Doze mode does not throttle the service.
