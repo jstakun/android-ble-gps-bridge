@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -16,30 +17,44 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.launch
 
 /**
- * Minimal single-screen controller to turn [SpeedoBleService] ON and OFF,
- * show live BLE device connection status, and grant required Android 12–15
- * background location and Bluetooth permissions.
+ * Minimal single-screen controller for [SpeedoBleService].
+ *
+ * Defaults to a pure OLED black (``#000000``) background for power savings and
+ * supports one-tap switching between pure black and pure white backgrounds.
  */
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootScroll: View
+    private lateinit var tvAppTitle: TextView
+    private lateinit var tvAppSubtitle: TextView
+    private lateinit var cardStatus: MaterialCardView
     private lateinit var tvServiceState: TextView
     private lateinit var tvBleState: TextView
     private lateinit var tvGpsState: TextView
     private lateinit var tvPackets: TextView
+    private lateinit var tvHint: TextView
+    private lateinit var btnToggleTheme: MaterialButton
     private lateinit var btnToggleService: MaterialButton
     private lateinit var btnBatteryOpt: MaterialButton
+    private lateinit var tilDeviceName: TextInputLayout
     private lateinit var etDeviceName: TextInputEditText
+
+    private var isDarkBackground: Boolean = true
 
     private val requestCorePermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -62,21 +77,20 @@ class MainActivity : AppCompatActivity() {
     ) { /* User may grant "Allow all the time" or keep "While using" */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        isDarkBackground = DevicePrefs.loadDarkBackground(this)
+        AppCompatDelegate.setDefaultNightMode(
+            if (isDarkBackground) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO,
+        )
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        bindViews()
         applySystemBarInsets()
-
-        tvServiceState = findViewById(R.id.tvServiceState)
-        tvBleState = findViewById(R.id.tvBleState)
-        tvGpsState = findViewById(R.id.tvGpsState)
-        tvPackets = findViewById(R.id.tvPackets)
-        btnToggleService = findViewById(R.id.btnToggleService)
-        btnBatteryOpt = findViewById(R.id.btnBatteryOpt)
-        etDeviceName = findViewById(R.id.etDeviceName)
+        applyBackgroundTheme(isDarkBackground)
 
         etDeviceName.setText(DevicePrefs.loadDeviceName(this))
 
+        btnToggleTheme.setOnClickListener { toggleBackgroundTheme() }
         btnToggleService.setOnClickListener { onToggleClicked() }
         btnBatteryOpt.setOnClickListener { openBatteryOptimizationPrompt() }
 
@@ -88,14 +102,82 @@ class MainActivity : AppCompatActivity() {
         updateBatteryOptButtonVisibility()
     }
 
+    private fun bindViews() {
+        rootScroll = findViewById(R.id.rootScroll)
+        tvAppTitle = findViewById(R.id.tvAppTitle)
+        tvAppSubtitle = findViewById(R.id.tvAppSubtitle)
+        cardStatus = findViewById(R.id.cardStatus)
+        tvServiceState = findViewById(R.id.tvServiceState)
+        tvBleState = findViewById(R.id.tvBleState)
+        tvGpsState = findViewById(R.id.tvGpsState)
+        tvPackets = findViewById(R.id.tvPackets)
+        tvHint = findViewById(R.id.tvHint)
+        btnToggleTheme = findViewById(R.id.btnToggleTheme)
+        btnToggleService = findViewById(R.id.btnToggleService)
+        btnBatteryOpt = findViewById(R.id.btnBatteryOpt)
+        tilDeviceName = findViewById(R.id.tilDeviceName)
+        etDeviceName = findViewById(R.id.etDeviceName)
+    }
+
     private fun applySystemBarInsets() {
-        val root = findViewById<View>(R.id.rootScroll)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootScroll) { view, windowInsets ->
             val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             windowInsets
         }
-        ViewCompat.requestApplyInsets(root)
+        ViewCompat.requestApplyInsets(rootScroll)
+    }
+
+    private fun toggleBackgroundTheme() {
+        isDarkBackground = !isDarkBackground
+        DevicePrefs.saveDarkBackground(this, isDarkBackground)
+        applyBackgroundTheme(isDarkBackground)
+        AppCompatDelegate.setDefaultNightMode(
+            if (isDarkBackground) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO,
+        )
+    }
+
+    /** Apply pure OLED black (#000000) or pure white (#FFFFFF) palette and bar contrast. */
+    private fun applyBackgroundTheme(dark: Boolean) {
+        val bgColor = if (dark) Color.BLACK else Color.WHITE
+        val cardColor = if (dark) Color.parseColor("#121212") else Color.parseColor("#F3F3F3")
+        val cardStroke = if (dark) Color.parseColor("#2A2A2A") else Color.parseColor("#DDDDDD")
+        val primaryText = if (dark) Color.WHITE else Color.parseColor("#111111")
+        val secondaryText = if (dark) Color.parseColor("#B5B5B5") else Color.parseColor("#555555")
+
+        window.decorView.setBackgroundColor(bgColor)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = bgColor
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = bgColor
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+
+        rootScroll.setBackgroundColor(bgColor)
+        cardStatus.setCardBackgroundColor(cardColor)
+        cardStatus.strokeColor = cardStroke
+        cardStatus.strokeWidth = 2
+
+        tvAppTitle.setTextColor(primaryText)
+        tvAppSubtitle.setTextColor(secondaryText)
+        tvServiceState.setTextColor(primaryText)
+        tvGpsState.setTextColor(primaryText)
+        tvPackets.setTextColor(secondaryText)
+        tvHint.setTextColor(secondaryText)
+
+        etDeviceName.setTextColor(primaryText)
+        tilDeviceName.defaultHintTextColor = ColorStateList.valueOf(secondaryText)
+        tilDeviceName.boxStrokeColor = if (dark) Color.parseColor("#888888") else Color.parseColor("#555555")
+
+        btnToggleTheme.text = getString(
+            if (dark) R.string.action_theme_to_white else R.string.action_theme_to_black,
+        )
+        btnToggleTheme.setTextColor(primaryText)
+        btnToggleTheme.strokeColor = ColorStateList.valueOf(cardStroke)
+
+        renderState(BridgeStateStore.state.value)
     }
 
     private fun observeServiceState() {
@@ -122,13 +204,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resolveBleStatusColor(snap: BridgeSnapshot): Int {
-        if (snap.bleConnected) return Color.parseColor("#1B8A3D")
-        if (!snap.running) return Color.parseColor("#757575")
+        if (snap.bleConnected) {
+            return Color.parseColor(if (isDarkBackground) "#4CD964" else "#1B8A3D")
+        }
+        if (!snap.running) {
+            return Color.parseColor(if (isDarkBackground) "#9E9E9E" else "#757575")
+        }
         val lower = snap.bleStatus.lowercase()
         if ("off" in lower || "error" in lower || "failed" in lower || "missing" in lower) {
-            return Color.parseColor("#C62828")
+            return Color.parseColor(if (isDarkBackground) "#FF5252" else "#C62828")
         }
-        return Color.parseColor("#D47A00")
+        return Color.parseColor(if (isDarkBackground) "#FFB74D" else "#D47A00")
     }
 
     private fun onToggleClicked() {

@@ -27,11 +27,12 @@ object BridgeStateStore {
     }
 }
 
-/** Persistent user preferences (target M5StickC Plus BLE advertising name). */
+/** Persistent user preferences (BLE target device name and black/white theme). */
 object DevicePrefs {
     const val DEFAULT_DEVICE_NAME = "M5-Speedo"
     private const val PREFS_NAME = "m5_speedo_prefs"
     private const val KEY_DEVICE_NAME = "ble_device_name"
+    private const val KEY_DARK_BG = "dark_background"
 
     fun loadDeviceName(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -48,5 +49,18 @@ object DevicePrefs {
             .putString(KEY_DEVICE_NAME, clean)
             .apply()
         return clean
+    }
+
+    /** Return true for OLED black background (default), false for white background. */
+    fun loadDarkBackground(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_DARK_BG, true)
+    }
+
+    fun saveDarkBackground(context: Context, isDark: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DARK_BG, isDark)
+            .apply()
     }
 }

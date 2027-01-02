@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -21,8 +22,11 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 
 /**
- * Single-concern BLE Nordic UART Service (NUS) GATT client with automatic
- * scanning and reconnect for the M5StickC Plus speedmeter.
+ * Power-conscious BLE Nordic UART Service (NUS) GATT client.
+ *
+ * Uses hardware [ScanFilter]s so nearby unrelated BLE beacons do not wake the
+ * phone CPU, starts with a short 20 s fast scan for instant reconnect, and then
+ * drops into a low-power duty-cycled scan (8 s on / 12 s off) while waiting.
  */
 @SuppressLint("MissingPermission")
 class BleNusClient(
@@ -34,7 +38,9 @@ class BleNusClient(
         val NUS_RX_UUID: UUID = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
         private const val REQUESTED_MTU = 256
         private const val RECONNECT_DELAY_MS = 3000L
-        private const val SCAN_RESTART_MS = 15000L
+        private const val FAST_SCAN_WINDOW_MS = 20_000L
+        private const val LOW_POWER_SCAN_ON_MS = 8_000L
+        private const val LOW_POWER_SCAN_OFF_MS = 12_000L
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -44,6 +50,7 @@ class BleNusClient(
     private var active = false
     private var targetName: String = DevicePrefs.DEFAULT_DEVICE_NAME
     private var scanning = false
+    private var lowPowerScanMode = false
     private var gatt: BluetoothGatt? = null
     private var rxCharacteristic: BluetoothGattCharacteristic? = null
 
@@ -53,10 +60,13 @@ class BleNusClient(
         }
     }
 
-    private val scanRestartRunnable = Runnable {
+    private val scanWindowEndRunnable = Runnable {
         if (active && scanning && gatt == null) {
+            // Transition from initial fast scan to duty-cycled low-power scanning.
+            lowPowerScanMode = true
             stopScan()
-            startScan()
+            onStatusChanged(false, "Waiting for $targetName (low power)...")
+            handler.postDelayed(reconnectRunnable, LOW_POWER_SCAN_OFF_MS)
         }
     }
 
@@ -65,14 +75,16 @@ class BleNusClient(
         stop()
         targetName = deviceName
         active = true
+        lowPowerScanMode = false
         startScan()
     }
 
     /** Stop scanning, disconnect GATT, and cancel all pending retries. */
     fun stop() {
         active = false
+        lowPowerScanMode = false
         handler.removeCallbacks(reconnectRunnable)
-        handler.removeCallbacks(scanRestartRunnable)
+        handler.removeCallbacks(scanWindowEndRunnable)
         stopScan()
         closeGatt()
         onStatusChanged(false, "Disconnected")
@@ -81,7 +93,7 @@ class BleNusClient(
     /** Return true when the NUS RX characteristic is ready for writes. */
     fun isReady(): Boolean = gatt != null && rxCharacteristic != null
 
-    /** Write an ASCII/UTF-8 line (NMEA sentence or command) to the M5StickC Plus. */
+    /** Write an ASCII/UTF-8 line (NMEA sentence or command) to the BLE device. */
     fun sendLine(text: String): Boolean {
         val activeGatt = gatt ?: return false
         val rxChar = rxCharacteristic ?: return false
@@ -114,38 +126,54 @@ class BleNusClient(
         }
     }
 
+    private fun buildHardwareScanFilters(): List<ScanFilter> = listOf(
+        ScanFilter.Builder().setDeviceName(targetName).build(),
+        ScanFilter.Builder().setServiceUuid(ParcelUuid(NUS_SERVICE_UUID)).build(),
+    )
+
     private fun startScan() {
         val adapter = bluetoothAdapter
         if (adapter == null || !adapter.isEnabled) {
             onStatusChanged(false, "Bluetooth is OFF")
-            scheduleReconnect()
+            scheduleReconnect(LOW_POWER_SCAN_OFF_MS)
             return
         }
         val scanner: BluetoothLeScanner = adapter.bluetoothLeScanner ?: run {
             onStatusChanged(false, "BLE scanner unavailable")
-            scheduleReconnect()
+            scheduleReconnect(LOW_POWER_SCAN_OFF_MS)
             return
         }
 
+        val scanMode = if (lowPowerScanMode) {
+            ScanSettings.SCAN_MODE_LOW_POWER
+        } else {
+            ScanSettings.SCAN_MODE_LOW_LATENCY
+        }
+        val windowMs = if (lowPowerScanMode) LOW_POWER_SCAN_ON_MS else FAST_SCAN_WINDOW_MS
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setScanMode(scanMode)
             .build()
 
         try {
             scanning = true
-            onStatusChanged(false, "Scanning for $targetName...")
-            scanner.startScan(null, settings, scanCallback)
-            handler.removeCallbacks(scanRestartRunnable)
-            handler.postDelayed(scanRestartRunnable, SCAN_RESTART_MS)
+            val statusMsg = if (lowPowerScanMode) {
+                "Scanning for $targetName (low power)..."
+            } else {
+                "Scanning for $targetName..."
+            }
+            onStatusChanged(false, statusMsg)
+            scanner.startScan(buildHardwareScanFilters(), settings, scanCallback)
+            handler.removeCallbacks(scanWindowEndRunnable)
+            handler.postDelayed(scanWindowEndRunnable, windowMs)
         } catch (exc: Exception) {
             scanning = false
             onStatusChanged(false, "Scan error: ${exc.message}")
-            scheduleReconnect()
+            scheduleReconnect(RECONNECT_DELAY_MS)
         }
     }
 
     private fun stopScan() {
-        handler.removeCallbacks(scanRestartRunnable)
+        handler.removeCallbacks(scanWindowEndRunnable)
         if (!scanning) return
         scanning = false
         try {
@@ -157,6 +185,7 @@ class BleNusClient(
     private fun connectToDevice(device: BluetoothDevice) {
         stopScan()
         closeGatt()
+        lowPowerScanMode = false
         onStatusChanged(false, "Connecting to ${device.name ?: targetName}...")
         gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
     }
@@ -177,10 +206,10 @@ class BleNusClient(
         }
     }
 
-    private fun scheduleReconnect() {
+    private fun scheduleReconnect(delayMs: Long = RECONNECT_DELAY_MS) {
         if (!active) return
         handler.removeCallbacks(reconnectRunnable)
-        handler.postDelayed(reconnectRunnable, RECONNECT_DELAY_MS)
+        handler.postDelayed(reconnectRunnable, delayMs)
     }
 
     private val scanCallback = object : ScanCallback() {
@@ -199,7 +228,7 @@ class BleNusClient(
         override fun onScanFailed(errorCode: Int) {
             scanning = false
             onStatusChanged(false, "Scan failed ($errorCode), retrying...")
-            scheduleReconnect()
+            scheduleReconnect(RECONNECT_DELAY_MS)
         }
     }
 
@@ -222,7 +251,7 @@ class BleNusClient(
                     closeGatt()
                     if (active) {
                         onStatusChanged(false, "Reconnecting to $targetName...")
-                        scheduleReconnect()
+                        scheduleReconnect(RECONNECT_DELAY_MS)
                     } else {
                         onStatusChanged(false, "Disconnected")
                     }
@@ -243,7 +272,7 @@ class BleNusClient(
                 if (gatt !== this@BleNusClient.gatt) return@post
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     closeGatt()
-                    scheduleReconnect()
+                    scheduleReconnect(RECONNECT_DELAY_MS)
                     return@post
                 }
                 val service = gatt.getService(NUS_SERVICE_UUID)
@@ -251,7 +280,7 @@ class BleNusClient(
                 if (rxChar == null) {
                     onStatusChanged(false, "NUS service not found")
                     closeGatt()
-                    scheduleReconnect()
+                    scheduleReconnect(RECONNECT_DELAY_MS)
                     return@post
                 }
                 rxCharacteristic = rxChar

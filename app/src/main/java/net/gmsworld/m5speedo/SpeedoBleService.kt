@@ -12,19 +12,25 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import java.util.Locale
 
 /**
- * Android Foreground Service (``location|connectedDevice``) that streams 1 Hz
- * GPS ``$GNRMC`` sentences over BLE NUS to the M5StickC Plus even when the
- * phone screen is turned off or Wireless Android Auto is active.
+ * Power-optimized Android Foreground Service (``location|connectedDevice``)
+ * that streams GPS ``$GNRMC`` sentences over BLE NUS with screen off.
  *
- * Turning the service OFF via the app button or the notification Stop action
- * releases GPS, BLE, and WakeLock completely for zero background battery use.
+ * Battery optimizations:
+ *  - GPS hardware and WakeLock run ONLY while BLE is actually connected.
+ *  - GPS polling relaxes from 1 s to 3 s after 20 s stationary, resuming 1 s
+ *    immediately on movement.
+ *  - Notification updates are throttled to max once per 3 s during streaming.
+ *  - Automatically stops the service after 10 minutes disconnected so it never
+ *    drains the phone overnight if forgotten.
  */
 class SpeedoBleService : Service(), LocationListener {
     companion object {
@@ -34,31 +40,38 @@ class SpeedoBleService : Service(), LocationListener {
 
         private const val CHANNEL_ID = "ble_gps_bridge_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val GPS_INTERVAL_MS = 1000L
         private const val MAX_ACCURACY_METERS = 50f
+        private const val WAKELOCK_SAFETY_TIMEOUT_MS = 4 * 60 * 60 * 1000L // 4 hours
     }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val powerPolicy = BridgePowerPolicy()
 
     private var bleClient: BleNusClient? = null
     private var locationManager: LocationManager? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var isStreaming = false
+    private var gpsActive = false
+
+    private val disconnectAutoStopRunnable = Runnable {
+        if (isStreaming && bleClient?.isReady() != true) {
+            stopStreaming("Auto-stopped after 10 min disconnected")
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         locationManager = getSystemService(LocationManager::class.java)
         bleClient = BleNusClient(this) { connected, statusText ->
-            BridgeStateStore.update {
-                it.copy(bleConnected = connected, bleStatus = statusText)
-            }
-            refreshNotification()
+            onBleConnectionChanged(connected, statusText)
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopStreaming()
+                stopStreaming("Disconnected")
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
@@ -74,22 +87,54 @@ class SpeedoBleService : Service(), LocationListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        releaseResources()
+        releaseResources("Disconnected")
         super.onDestroy()
+    }
+
+    private fun onBleConnectionChanged(connected: Boolean, statusText: String) {
+        if (!isStreaming) return
+
+        if (connected) {
+            cancelDisconnectAutoStop()
+            powerPolicy.reset()
+            acquireWakeLock()
+            startGpsUpdates(powerPolicy.activeGpsIntervalMs())
+            BridgeStateStore.update {
+                it.copy(
+                    bleConnected = true,
+                    bleStatus = statusText,
+                    gpsStatus = if (gpsActive) "Waiting for GPS lock..." else it.gpsStatus,
+                )
+            }
+        } else {
+            // Pause GNSS & release WakeLock immediately while BLE is disconnected.
+            stopGpsUpdates()
+            releaseWakeLock()
+            scheduleDisconnectAutoStop()
+            BridgeStateStore.update {
+                it.copy(
+                    bleConnected = false,
+                    bleStatus = statusText,
+                    gpsStatus = "Paused (waiting for BLE)",
+                )
+            }
+        }
+        refreshNotification(force = true)
     }
 
     private fun startStreaming(deviceName: String) {
         if (isStreaming) {
-            refreshNotification()
+            refreshNotification(force = true)
             return
         }
         isStreaming = true
+        powerPolicy.reset()
         BridgeStateStore.update {
             BridgeSnapshot(
                 running = true,
                 bleConnected = false,
                 bleStatus = "Starting BLE...",
-                gpsStatus = "Waiting for GPS lock...",
+                gpsStatus = "Paused (waiting for BLE)",
                 lastSpeedKmh = null,
                 packetsSent = 0L,
                 deviceName = deviceName,
@@ -106,13 +151,13 @@ class SpeedoBleService : Service(), LocationListener {
             stopSelf()
             return
         }
-        acquireWakeLock()
-        startGpsUpdates()
+
+        scheduleDisconnectAutoStop()
         bleClient?.start(deviceName)
     }
 
-    private fun stopStreaming() {
-        releaseResources()
+    private fun stopStreaming(finalBleStatus: String) {
+        releaseResources(finalBleStatus)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -122,8 +167,9 @@ class SpeedoBleService : Service(), LocationListener {
         stopSelf()
     }
 
-    private fun releaseResources() {
+    private fun releaseResources(finalBleStatus: String) {
         isStreaming = false
+        cancelDisconnectAutoStop()
         stopGpsUpdates()
         bleClient?.stop()
         releaseWakeLock()
@@ -131,11 +177,20 @@ class SpeedoBleService : Service(), LocationListener {
             it.copy(
                 running = false,
                 bleConnected = false,
-                bleStatus = "Disconnected",
+                bleStatus = finalBleStatus,
                 gpsStatus = "Idle",
                 lastSpeedKmh = null,
             )
         }
+    }
+
+    private fun scheduleDisconnectAutoStop() {
+        cancelDisconnectAutoStop()
+        handler.postDelayed(disconnectAutoStopRunnable, powerPolicy.disconnectAutoStopDelayMs())
+    }
+
+    private fun cancelDisconnectAutoStop() {
+        handler.removeCallbacks(disconnectAutoStopRunnable)
     }
 
     private fun promoteToForeground() {
@@ -150,28 +205,32 @@ class SpeedoBleService : Service(), LocationListener {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startGpsUpdates() {
+    private fun startGpsUpdates(intervalMs: Long) {
         val mgr = locationManager ?: return
+        stopGpsUpdates()
         try {
             if (!mgr.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 BridgeStateStore.update { it.copy(gpsStatus = "Phone GPS is OFF") }
-                refreshNotification()
+                refreshNotification(force = true)
                 return
             }
             mgr.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
-                GPS_INTERVAL_MS,
+                intervalMs,
                 0f,
                 this,
                 Looper.getMainLooper(),
             )
-        } catch (exc: SecurityException) {
+            gpsActive = true
+        } catch (_: SecurityException) {
             BridgeStateStore.update { it.copy(gpsStatus = "Location permission missing") }
-            refreshNotification()
+            refreshNotification(force = true)
         }
     }
 
     private fun stopGpsUpdates() {
+        if (!gpsActive) return
+        gpsActive = false
         try {
             locationManager?.removeUpdates(this)
         } catch (_: Exception) {
@@ -181,8 +240,8 @@ class SpeedoBleService : Service(), LocationListener {
     private fun acquireWakeLock() {
         val pm = getSystemService(PowerManager::class.java) ?: return
         if (wakeLock?.isHeld == true) return
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "M5Speedo::BridgeWakeLock")
-            .apply { acquire() }
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BleGpsBridge::StreamWakeLock")
+            .apply { acquire(WAKELOCK_SAFETY_TIMEOUT_MS) }
     }
 
     private fun releaseWakeLock() {
@@ -196,7 +255,7 @@ class SpeedoBleService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
-        if (!isStreaming) return
+        if (!isStreaming || bleClient?.isReady() != true) return
         if (location.hasAccuracy() && location.accuracy > MAX_ACCURACY_METERS) {
             BridgeStateStore.update {
                 it.copy(gpsStatus = String.format(Locale.US, "Weak GPS (±%.0fm)", location.accuracy))
@@ -204,7 +263,13 @@ class SpeedoBleService : Service(), LocationListener {
             return
         }
 
+        val nowElapsedMs = SystemClock.elapsedRealtime()
         val speedMps = if (location.hasSpeed()) location.speed else 0f
+        val newInterval = powerPolicy.evaluateGpsInterval(speedMps, nowElapsedMs)
+        if (newInterval != null) {
+            startGpsUpdates(newInterval)
+        }
+
         val speedKmh = speedMps * 3.6f
         val bearing = if (location.hasBearing()) location.bearing else 0f
         val nmea = NmeaFormatter.formatGnrMc(
@@ -216,32 +281,35 @@ class SpeedoBleService : Service(), LocationListener {
         )
 
         val sent = bleClient?.sendLine(nmea) == true
+        val cadenceTag = if (powerPolicy.activeGpsIntervalMs() > 1000L) " · 3s eco" else ""
         BridgeStateStore.update { prev ->
             prev.copy(
                 gpsStatus = String.format(
                     Locale.US,
-                    "%.1f km/h (±%.0fm)",
+                    "%.1f km/h (±%.0fm)%s",
                     speedKmh,
                     if (location.hasAccuracy()) location.accuracy else 0f,
+                    cadenceTag,
                 ),
                 lastSpeedKmh = speedKmh,
                 packetsSent = if (sent) prev.packetsSent + 1L else prev.packetsSent,
             )
         }
-        refreshNotification()
+        refreshNotification(force = false)
     }
 
     override fun onProviderDisabled(provider: String) {
         if (provider == LocationManager.GPS_PROVIDER) {
             BridgeStateStore.update { it.copy(gpsStatus = "Phone GPS is OFF") }
-            refreshNotification()
+            refreshNotification(force = true)
         }
     }
 
     override fun onProviderEnabled(provider: String) {
-        if (provider == LocationManager.GPS_PROVIDER && isStreaming) {
+        if (provider == LocationManager.GPS_PROVIDER && isStreaming && bleClient?.isReady() == true) {
+            startGpsUpdates(powerPolicy.activeGpsIntervalMs())
             BridgeStateStore.update { it.copy(gpsStatus = "Waiting for GPS lock...") }
-            refreshNotification()
+            refreshNotification(force = true)
         }
     }
 
@@ -289,8 +357,10 @@ class SpeedoBleService : Service(), LocationListener {
             .build()
     }
 
-    private fun refreshNotification() {
+    private fun refreshNotification(force: Boolean) {
         if (!isStreaming) return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (!powerPolicy.shouldRefreshNotification(nowMs, force)) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
         manager.notify(NOTIFICATION_ID, buildNotification())
     }

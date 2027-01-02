@@ -4,6 +4,8 @@
     <string name="action_start">START STREAMING</string>
     <string name="action_stop">STOP STREAMING</string>
     <string name="action_battery_opt">Allow Unrestricted Battery</string>
+    <string name="action_theme_to_white">White BG</string>
+    <string name="action_theme_to_black">Black BG</string>
     <string name="label_device_name">BLE Device Name</string>
     <string name="notif_channel_name">BLE GPS Bridge</string>
     <string name="notif_stop">Stop</string>
